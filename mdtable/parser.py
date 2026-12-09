@@ -18,13 +18,39 @@ class Table:
 
 
 def split_row(line: str) -> list[str]:
-    """Split one table line into stripped cell texts."""
+    """Split one table line into stripped cell texts.
+
+    A pipe escaped with ``\\|`` is a literal pipe inside the cell, not a
+    column separator (GFM rule); the escaping backslash is removed.
+    """
     line = line.strip()
-    if line.startswith("|"):
-        line = line[1:]
-    if line.endswith("|"):
-        line = line[:-1]
-    return [cell.strip() for cell in line.split("|")]
+    cells: list[str] = []
+    buf: list[str] = []
+    run = 0  # length of the backslash run ending at the previous character
+    ended_with_sep = False
+    for ch in line:
+        if ch == "\\":
+            buf.append(ch)
+            run += 1
+            ended_with_sep = False
+        elif ch == "|" and run % 2 == 0:
+            cells.append("".join(buf).strip())
+            buf = []
+            run = 0
+            ended_with_sep = True
+        else:
+            if ch == "|":  # escaped by the preceding backslash
+                buf.pop()
+            buf.append(ch)
+            run = 0
+            ended_with_sep = False
+    cells.append("".join(buf).strip())
+    # Drop the cells produced by the optional outer pipes.
+    if cells and line.startswith("|"):
+        cells.pop(0)
+    if cells and ended_with_sep:
+        cells.pop()
+    return cells
 
 
 def parse_align(cell: str) -> str:
