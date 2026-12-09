@@ -1,3 +1,5 @@
+import json
+
 from mdtable.cli import main
 
 
@@ -13,6 +15,34 @@ def test_stats_from_file(tmp_path, capsys):
     f.write_text("| a | b |\n|---|---|\n| 1 | x |\n", encoding="utf-8")
     assert main(["stats", str(f)]) == 0
     assert "a: width=1 empty=0 type=number" in capsys.readouterr().out
+
+
+def test_format_json_prints_parsed_table(tmp_path, capsys):
+    f = tmp_path / "t.md"
+    f.write_text("| a | b |\n|:--|--:|\n| 1 | 中文 |\n", encoding="utf-8")
+    assert main(["format", "--json", str(f)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "header": ["a", "b"],
+        "align": ["left", "right"],
+        "rows": [["1", "中文"]],
+    }
+
+
+def test_format_json_unescapes_escaped_pipe(tmp_path, capsys):
+    f = tmp_path / "t.md"
+    f.write_text("| a |\n|---|\n| x\\|y |\n", encoding="utf-8")
+    assert main(["format", "--json", str(f)]) == 0
+    assert json.loads(capsys.readouterr().out)["rows"] == [["x|y"]]
+
+
+def test_stats_json_prints_column_stats(tmp_path, capsys):
+    f = tmp_path / "t.md"
+    f.write_text("| a | b |\n|---|---|\n| 1 | x |\n| 22 | |\n", encoding="utf-8")
+    assert main(["stats", "--json", str(f)]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"name": "a", "max_width": 2, "empty": 0, "numeric": True},
+        {"name": "b", "max_width": 1, "empty": 1, "numeric": False},
+    ]
 
 
 def test_missing_file_is_an_error(capsys):
