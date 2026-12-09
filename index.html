@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>loongcli 演示回放</title>
+<style>
+  :root {
+    --bg: #ffffff; --card: #f7f5f0; --border: #e7e5df; --text: #1f1f1f; --muted: #5f6368;
+    --accent: #8f5708; --accent-soft: rgba(143, 87, 8, 0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131314; --card: #1e1f20; --border: #2a2c2f; --text: #e3e3e3; --muted: #9aa0a6;
+      --accent: #e2b45a; --accent-soft: rgba(226, 180, 90, 0.11);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.65;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 16px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  a { color: var(--accent); }
+  ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+  li a.card {
+    display: block; text-decoration: none; color: inherit; padding: 16px 18px;
+    border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 12px; background: var(--card);
+  }
+  li a.card:hover { background: var(--accent-soft); }
+  .card b { display: block; font-size: 16px; color: var(--accent); margin-bottom: 4px; }
+  .card span { color: var(--muted); font-size: 14px; }
+  footer { margin-top: 32px; color: var(--muted); font-size: 13px; }
+  code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>loongcli 演示回放</h1>
+  <p class="sub">开源 AI 编程 agent <a href="https://github.com/wxloong08/loongcli">loongcli</a> 在这个小仓库（mdtable，解析 Markdown 表格的 Python 库）里的三段真实运行记录。每页都能离线打开；页首写了录制条件和需要提醒读者的地方。</p>
+  <ol>
+    <li><a class="card" href="replays/plan/">
+      <b>1. 规划模式：给 mdtable 命令行加 --json 输出</b>
+      <span>只读调研 → 每步带验收判据的计划 → 终端里批准 → 逐步执行。规划阶段 agent 两次想跑 pytest，被代码拦下。</span>
+    </a></li>
+    <li><a class="card" href="replays/refactor/">
+      <b>2. 上下文压缩：抽出显示宽度模块，再给 format 加 --max-width</b>
+      <span>任务做到第 5 步时压缩一次，压缩后按摘要接着做完。为了在小任务里触发，压缩线调到了 3.2 万 token。</span>
+    </a></li>
+    <li><a class="card" href="replays/fix/">
+      <b>3. 修一个失败的测试：转义的竖线被拆成了两格</b>
+      <span>基本循环：复现 → 读相关代码 → 修改 → 跑全部测试。页首如实标出了 agent 的一处检查没有按输出核对。</span>
+    </a></li>
+  </ol>
+  <footer>
+    录制：模型 deepseek-flash，<code>--auto-permissions</code>；用 <code>loongcli export-replay</code> 导出。每段任务对应这个仓库里的一次提交。
+  </footer>
+</main>
+</body>
+</html>
