@@ -32,12 +32,29 @@ def _stats_json(cols: list[ColumnStats]) -> str:
     ])
 
 
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer: {value!r}")
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mdtable", description="Format and inspect Markdown tables.")
     sub = parser.add_subparsers(dest="command", required=True)
     fmt = sub.add_parser("format", help="print the table with aligned columns")
     fmt.add_argument("file", help="Markdown file, or - for stdin")
     fmt.add_argument("--json", action="store_true", help="print the parsed table as JSON")
+    fmt.add_argument(
+        "--max-width",
+        type=_positive_int,
+        metavar="N",
+        help="truncate cells wider than N display columns, ending them with … "
+             "(CJK counts as 2; text output only)",
+    )
     st = sub.add_parser("stats", help="print per-column statistics")
     st.add_argument("file", help="Markdown file, or - for stdin")
     st.add_argument("--json", action="store_true", help="print the statistics as JSON")
@@ -50,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.command == "format":
-        sys.stdout.write(_table_json(table) if args.json else render(table))
+        sys.stdout.write(_table_json(table) if args.json else render(table, max_width=args.max_width))
     elif args.json:
         sys.stdout.write(_stats_json(column_stats(table)))
     else:

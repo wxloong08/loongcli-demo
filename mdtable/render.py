@@ -1,21 +1,10 @@
 """Render a Table back to aligned Markdown."""
 from __future__ import annotations
 
-import unicodedata
-
 from .parser import Table
+from .width import display_width, truncate
 
 MIN_WIDTH = 3
-
-
-def display_width(text: str) -> int:
-    """Terminal columns a string occupies: CJK and other wide characters count as 2."""
-    width = 0
-    for ch in text:
-        if unicodedata.combining(ch):
-            continue
-        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-    return width
 
 
 def pad(text: str, width: int, align: str) -> str:
@@ -44,9 +33,15 @@ def _delimiter(width: int, align: str) -> str:
     return "-" * width
 
 
-def render(table: Table) -> str:
-    """Render with every column padded to its widest cell."""
+def render(table: Table, max_width: int | None = None) -> str:
+    """Render with every column padded to its widest cell.
+
+    With ``max_width``, cells wider than that many display columns are cut
+    and end with an ellipsis.
+    """
     cells = [[_escape(c) for c in row] for row in [table.header, *table.rows]]
+    if max_width is not None:
+        cells = [[truncate(c, max_width) for c in row] for row in cells]
     widths = [max(MIN_WIDTH, *(display_width(row[i]) for row in cells)) for i in range(table.width)]
     lines = []
     for n, row in enumerate(cells):
