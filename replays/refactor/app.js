@@ -209,11 +209,16 @@ async function renderSessionList() {
 
 /* ── 会话详情 ───────────────────────────────── */
 
+/* 工具结果按 tool_call_id 配对。归档区和当前上下文分开配：压缩后保留的近期轮次沿用同样的 id，
+   结果却换成了「[工具已执行，结果见摘要]」——混在一张表里，归档区的调用会显示成后来的占位，原文看不到 */
+function resultKey(m, id) {
+  return (m.__archived ? "archived:" : "") + id;
+}
+
 function pairToolResults(messages) {
-  // tool 消息按 tool_call_id 归入前面 assistant 的 tool_calls
   const results = new Map();
   for (const m of messages) {
-    if (m.role === "tool" && m.tool_call_id) results.set(m.tool_call_id, m);
+    if (m.role === "tool" && m.tool_call_id) results.set(resultKey(m, m.tool_call_id), m);
   }
   return results;
 }
@@ -279,6 +284,10 @@ const CONTEXT_ACKS = new Set([
 
 /* 摘要消息开头有一行压缩边界（core/compact.py 的 [compact-boundary] mode=… | pre_tokens=… | pre_messages=…），
    后面才是 [对话历史摘要]。只认开头标记时整段摘要会当成一条巨大的用户消息显示——拆出边界行，数字放进折叠块的说明里 */
+const ARCHIVE_REASONS = {
+  "auto-compact": "自动压缩", "manual-compact": "手动压缩（/compact）", "resume": "会话恢复时", "clear": "/clear 清空前",
+};
+
 function splitBoundary(text) {
   if (!text.startsWith("[compact-boundary]")) return [text, ""];
   const nl = text.indexOf("\n");
@@ -301,9 +310,23 @@ function renderContextBlock(label, body, mode, note = "") {
     </details>`;
 }
 
+/* 带来源标记（_origin）的注入消息不是用户说的话（todo 46）：折叠成机器注入块，标上是什么。
+   压缩摘要 / 恢复附件仍走上面 CONTEXT_MARKERS 的前缀判断（旧会话没有标记也能认出来）。 */
+const ORIGIN_LABELS = {
+  verify: ["验证提醒", "md"], goal: ["目标续跑提示", "md"], notify: ["子代理 / 后台任务的消息", "pre"],
+  time: ["时间标记", "pre"], abort: ["中断标记", "pre"], image: ["工具读到的图片", "pre"],
+};
+
+function contentText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return JSON.stringify(content);
+  // 多模态：文字原样，图片记一个占位（原先 JSON 原文整段显示）
+  return content.map(p => (p && p.type === "text") ? p.text : "[图片]").join("\n");
+}
+
 function renderMessage(m, toolResults) {
   if (m.role === "user") {
-    const raw = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
+    const raw = contentText(m.content);
     const [text, note] = splitBoundary(raw);
     for (const [marker, label, mode] of CONTEXT_MARKERS) {
       if (text.startsWith(marker)) {
@@ -311,6 +334,8 @@ function renderMessage(m, toolResults) {
       }
     }
     if (note) return renderContextBlock("压缩边界", text, "pre", note);   // 只有边界行、没有已知标记：也折叠，不当用户消息
+    const origin = ORIGIN_LABELS[m._origin];
+    if (origin) return renderContextBlock(origin[0], text, origin[1]);
     return `<div class="msg msg-user">${esc(text)}</div>`;
   }
   if (m.role === "system") {
@@ -320,14 +345,14 @@ function renderMessage(m, toolResults) {
   if (m.role === "assistant") {
     // 对折叠块的固定应答（"好的，我已了解…"）是协议噪音：并入 system 消息
     // 开关，默认隐藏，勾选"显示 system 消息"可见
-    if (typeof m.content === "string" && CONTEXT_ACKS.has(m.content.trim())) {
+    if (m._origin || (typeof m.content === "string" && CONTEXT_ACKS.has(m.content.trim()))) {
       return `<div class="msg msg-system" data-sys hidden>` +
         `<span class="role-label">ACK</span>${esc(m.content)}</div>`;
     }
     let html = "";
     if (m.content) html += md(m.content);
     for (const tc of m.tool_calls || []) {
-      html += renderToolBlock(tc, toolResults.get(tc.id));
+      html += renderToolBlock(tc, toolResults.get(resultKey(m, tc.id)));
     }
     if (!html) return "";
     return `<div class="msg msg-assistant">${html}</div>`;
@@ -339,6 +364,13 @@ function renderMessage(m, toolResults) {
   }
   if (m.role === "__boundary__") {
     return `<div class="archive-boundary">${esc(m.content)}</div>`;
+  }
+  if (m.role === "__context_cut__") {
+    // 归档区 → 当前上下文：两行文字在长页面里一滑就过，改成带方向的提示条
+    return `<div class="context-cut" id="context-cut">
+      <div class="context-cut-above">▲ 以上是压缩前的对话，模型已看不到</div>
+      <div class="context-cut-below">▼ 以下是模型当前看到的上下文</div>
+    </div>`;
   }
   return "";
 }
@@ -368,7 +400,8 @@ async function renderSessionDetail(slug, id) {
       <span>更新 ${relTime(meta.updated_at)}</span>
       <span>${meta.turn_count ?? "?"} 轮</span>
       ${hasSystem ? `<label class="toggle-sys"><input type="checkbox" id="toggle-sys"> 显示 system 消息</label>` : ""}
-      ${archived.length ? `<label class="toggle-sys"><input type="checkbox" id="toggle-archive"> 完整历史（${archived.length} 个归档段）</label>` : ""}
+      ${archived.length ? `<label class="toggle-sys"><input type="checkbox" id="toggle-archive"> 完整历史（${archived.length} 个归档段）</label>
+        <button type="button" class="jump-current" id="jump-current" hidden>跳到当前上下文 ↓</button>` : ""}
       ${hasCompact ? `<label class="toggle-sys"><input type="checkbox" id="toggle-compact"> 查看压缩后视图</label>` : ""}
     </div>
     <div id="dialog-zone"></div>`;
@@ -377,15 +410,17 @@ async function renderSessionDetail(slug, id) {
     const showArchive = document.getElementById("toggle-archive")?.checked;
     let messages = useCompact ? data.compact_messages : (data.messages || []);
     if (showArchive && !useCompact) {
+      // 归档段的消息复制一份带上临时标记（不改原数据），渲染时连续的一段包进 .archive-zone：左侧虚线、整体变淡
       const merged = [];
       archived.forEach((seg, i) => {
+        const reason = ARCHIVE_REASONS[seg.reason] || seg.reason || "压缩";
         merged.push({
-          role: "__boundary__",
-          content: `── 归档段 ${i + 1}/${archived.length} · ${seg.reason || "compact"} · ${relTime(seg.archived_at)} · ${seg.message_count} 条 ──`,
+          role: "__boundary__", __archived: true,
+          content: `归档段 ${i + 1}/${archived.length} · ${reason} · ${relTime(seg.archived_at)} · ${seg.message_count} 条`,
         });
-        merged.push(...(seg.messages || []));
+        merged.push(...(seg.messages || []).map(m => ({ ...m, __archived: true })));
       });
-      merged.push({ role: "__boundary__", content: "── 当前工作上下文（压缩后） ──" });
+      merged.push({ role: "__context_cut__" });
       merged.push(...messages);
       messages = merged;
     }
@@ -397,9 +432,23 @@ async function renderSessionDetail(slug, id) {
       const visible = messages.slice(start);
       const moreBtn = start > 0
         ? `<button class="btn show-more-btn" id="show-more">↑ 加载更早的 ${Math.min(PAGE_CHUNK, start)} 条（共 ${messages.length} 条）</button>` : "";
-      zone.innerHTML = `${moreBtn}<div class="dialog">` +
-        visible.map(m => renderMessage(m, toolResults)).join("") + `</div>`;
+      const parts = [];
+      let archivedRun = null;
+      const flush = () => {
+        if (archivedRun) parts.push(`<div class="archive-zone">${archivedRun.join("")}</div>`);
+        archivedRun = null;
+      };
+      for (const m of visible) {
+        const html = renderMessage(m, toolResults);
+        if (m.__archived) (archivedRun ??= []).push(html);
+        else { flush(); parts.push(html); }
+      }
+      flush();
+      zone.innerHTML = `${moreBtn}<div class="dialog">${parts.join("")}</div>`;
       syncSysVisibility();
+      // 「跳到当前上下文」只在分界条已渲染出来时出现（分页时它可能还在没加载的那部分里）
+      const jump = document.getElementById("jump-current");
+      if (jump) jump.hidden = !document.getElementById("context-cut");
       document.getElementById("show-more")?.addEventListener("click", () => {
         start = Math.max(0, start - PAGE_CHUNK);
         renderRange();
@@ -414,6 +463,8 @@ async function renderSessionDetail(slug, id) {
   };
 
   document.getElementById("toggle-sys")?.addEventListener("change", syncSysVisibility);
+  document.getElementById("jump-current")?.addEventListener("click", () =>
+    document.getElementById("context-cut")?.scrollIntoView({ behavior: "smooth", block: "center" }));
   document.getElementById("toggle-compact")?.addEventListener("change", e => renderView(e.target.checked));
   document.getElementById("toggle-archive")?.addEventListener("change", () =>
     renderView(document.getElementById("toggle-compact")?.checked || false));
